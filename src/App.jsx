@@ -4,6 +4,7 @@ import Hero from './components/Hero';
 import ImageAnalysis from './components/ImageAnalysis';
 import TransitionMatrix from './components/TransitionMatrix';
 import ChangeQueryChat from './components/ChangeQueryChat';
+import FloodDetection from './flood-detection/FloodDetection';
 import { Globe, Shield } from 'lucide-react';
 
 export default function App() {
@@ -54,6 +55,9 @@ export default function App() {
 
           {/* Section 3: Change Intelligence Natural Language Chat */}
           <ChangeQueryChat analysisData={analysisData} />
+
+          {/* Section 4: Sentinel-2 MNDWI water detection (independent of the sections above) */}
+          <FloodDetection />
         </main>
       </div>
 

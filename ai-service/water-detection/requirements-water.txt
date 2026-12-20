@@ -1,0 +1,14 @@
+# Dependencies for the Sentinel-2 MNDWI water-detection module.
+# Install into a dedicated environment (NOT the existing ai-service/.venv, which carries torch).
+# Not installed yet: awaiting approval.
+
+numpy>=2.1,<3
+Pillow>=10.3,<13
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+python-multipart>=0.0.9
+rasterio>=1.4,<2      # GeoTIFF I/O and reprojection (bundles GDAL in its wheels)
+matplotlib>=3.9,<4    # PDF report only
+
+# Test-only (the suite uses unittest and needs nothing extra).
+# Optional: GeoPandas is NOT required in Phase 1 (no vector outputs).

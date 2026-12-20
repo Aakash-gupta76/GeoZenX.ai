@@ -27,6 +27,7 @@ export default function Header() {
           <a className="header-link" href="#analysis">Workspace</a>
           <a className="header-link" href="#results">Insights</a>
           <a className="header-link" href="#assistant">AI assistant</a>
+          <a className="header-link" href="#flood-detection">Flood Detection</a>
         </nav>
       </div>
     </header>
