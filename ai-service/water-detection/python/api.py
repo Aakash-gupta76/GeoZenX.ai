@@ -131,7 +131,8 @@ async def analyze(
     beforeBoaOffset: str = Form(""), afterBoaOffset: str = Form(""),
     threshold: float = Form(0.0),
     minValidFraction: float = Form(0.5),
-    maskSnowIce: bool = Form(False),
+    maskSnowIce: bool = Form(True),
+    maskUnclassified: bool = Form(True),
 ):
     """Manual mode: one GeoTIFF per band."""
 
@@ -140,6 +141,7 @@ async def analyze(
             threshold=validate_threshold(threshold),
             min_valid_fraction=min(max(float(minValidFraction), 0.0), 1.0),
             mask_snow_ice=bool(maskSnowIce),
+            mask_unclassified=bool(maskUnclassified),
         )
         loaders = []
         for tag, label, files, date, product, offset in (
@@ -172,7 +174,8 @@ async def analyze_product(
     stackRedBand: str = Form(""), stackBlueBand: str = Form(""),
     threshold: float = Form(0.0),
     minValidFraction: float = Form(0.5),
-    maskSnowIce: bool = Form(False),
+    maskSnowIce: bool = Form(True),
+    maskUnclassified: bool = Form(True),
     allowMissingScl: bool = Form(False),
 ):
     """Single-file mode: one product per date; bands and metadata are detected automatically."""
@@ -184,6 +187,7 @@ async def analyze_product(
             threshold=validate_threshold(threshold),
             min_valid_fraction=min(max(float(minValidFraction), 0.0), 1.0),
             mask_snow_ice=bool(maskSnowIce),
+            mask_unclassified=bool(maskUnclassified),
             allow_missing_scl=bool(allowMissingScl),
         )
         extensions, limit = ((".zip",), MAX_ARCHIVE_BYTES) if mode == "safe" else (TIF_OK, MAX_UPLOAD_BYTES)

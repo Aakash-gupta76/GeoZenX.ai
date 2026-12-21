@@ -6,6 +6,7 @@ const emptyScene = () => ({ files: {}, date: '', productId: '', boaOffset: '' })
 const DARK_BLUE = 'rgb(0, 51, 160)';
 
 const pct = (value) => (value === null || value === undefined ? 'n/a' : `${(value * 100).toFixed(2)}%`);
+const pctNum = (value) => (value === null || value === undefined ? 'n/a' : `${value.toFixed(2)}%`);
 const km2 = (value) => (value === null || value === undefined ? 'n/a' : `${value.toFixed(3)} km²`);
 
 function ScenePicker({ title, scene, onChange, disabled }) {
@@ -271,6 +272,12 @@ export default function FloodDetection() {
                         {Object.entries(sc.sourceFiles).filter(([, v]) => v).map(([b, v]) => `${b}: ${v}`).join(' · ')}
                       </p>
                     )}
+                    {sc.cloudStats && (
+                      <p className="mt-1 text-slate-200">
+                        Cloud + shadow: {pctNum(sc.cloudStats.cloudAndShadowCoveragePercent)} · Valid (clear) coverage: {pctNum(sc.cloudStats.validCoveragePercent)}
+                        <span className="text-slate-500"> (of study area; NoData excluded)</span>
+                      </p>
+                    )}
                     {sc.warnings?.length > 0 && (
                       <ul className="mt-1 list-disc pl-4 text-amber-200">
                         {sc.warnings.map((w) => <li key={w}>{w}</li>)}
@@ -306,6 +313,20 @@ export default function FloodDetection() {
                 src={fileUrl(result, 'after_original')} alt="After-event original satellite image" />
               <Panel title={`After – ${secondaryLabel}`} src={fileUrl(result, `after_${secondary}`)} alt="After-event water result" />
             </div>
+
+            {result.files.before_cloud_masked && (
+              <div className="mt-4">
+                <h4 className="mb-2 font-mono text-xs font-semibold text-slate-400">CLOUD MASKING (SCL) – masked pixels are NoData, not non-water</h4>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {['before', 'after'].flatMap((k) => [
+                    <Panel key={`${k}m`} title={`${k === 'before' ? 'Before' : 'After'} – cloud-masked image`}
+                      src={fileUrl(result, `${k}_cloud_masked`)} alt={`${k}-event cloud-masked satellite image`} />,
+                    <Panel key={`${k}c`} title={`${k === 'before' ? 'Before' : 'After'} – cloud (white) / shadow (grey) / other masked (pink)`}
+                      src={fileUrl(result, `${k}_cloud_mask`)} alt={`${k}-event cloud and shadow mask`} />
+                  ])}
+                </div>
+              </div>
+            )}
 
             <div className="mt-4 flex flex-wrap gap-4 text-[11px] text-slate-300">
               {['water', 'nonWater', 'invalid'].map((k) => (

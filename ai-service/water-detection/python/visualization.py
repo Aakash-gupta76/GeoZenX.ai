@@ -18,6 +18,9 @@ from config import INVALID, NON_WATER, WATER
 WATER_RGB = (0, 51, 160)  # dark blue
 NON_WATER_RGB = (238, 234, 222)
 HATCH_RGB = ((110, 110, 110), (205, 205, 205))
+CLOUD_RGB = (255, 255, 255)
+SHADOW_RGB = (90, 90, 100)
+OTHER_INVALID_RGB = (200, 120, 160)
 GAINED_RGB = (0, 200, 255)
 LOST_RGB = (232, 120, 20)
 
@@ -27,6 +30,9 @@ LEGEND = {
     "water": {"label": "Potential water (MNDWI ≥ threshold)", "rgb": WATER_RGB},
     "nonWater": {"label": "Valid non-water (MNDWI < threshold)", "rgb": NON_WATER_RGB},
     "invalid": {"label": "Invalid / masked (cloud, shadow, NoData)", "rgb": HATCH_RGB[0]},
+    "cloud": {"label": "Cloud / cirrus (SCL 8, 9, 10)", "rgb": CLOUD_RGB},
+    "shadow": {"label": "Cloud shadow (SCL 3)", "rgb": SHADOW_RGB},
+    "otherInvalid": {"label": "Other masked (saturated, unclassified, snow/ice)", "rgb": OTHER_INVALID_RGB},
     "gained": {"label": "Water gained (non-water → water)", "rgb": GAINED_RGB},
     "lost": {"label": "Water lost (water → non-water)", "rgb": LOST_RGB},
     "persistent": {"label": "Water in both dates", "rgb": WATER_RGB},
@@ -81,6 +87,22 @@ def mndwi_image(mndwi: np.ndarray, valid: np.ndarray) -> np.ndarray:
     out = np.stack([np.interp(values, stops, ramp[:, c]) for c in range(3)], axis=-1).astype(np.uint8)
     show = np.isfinite(mndwi) & valid
     out[~show] = _hatch(mndwi.shape)[~show]
+    return out
+
+
+def cloud_mask_image(masks) -> np.ndarray:
+    """RGBA: cloud white, shadow grey, other masked pink; clear and NoData pixels fully transparent."""
+    out = np.zeros((*masks.valid.shape, 4), dtype=np.uint8)
+    for flag, rgb in ((masks.other_invalid, OTHER_INVALID_RGB), (masks.shadow, SHADOW_RGB), (masks.cloud, CLOUD_RGB)):
+        out[flag] = (*rgb, 255)
+    return out
+
+
+def cloud_masked_image(background: np.ndarray, valid: np.ndarray) -> np.ndarray:
+    """RGBA copy of the satellite image; masked pixels are transparent (NoData), never painted as land."""
+    out = np.zeros((*background.shape[:2], 4), dtype=np.uint8)
+    out[..., :3] = background
+    out[..., 3] = np.where(valid, 255, 0)
     return out
 
 

@@ -169,6 +169,13 @@ def build_flood_report(result: dict, run_dir, output_pdf) -> Path:
                 ("Invalid / masked pixels", f"{s['invalidPixels']:,} ({_pct(s['invalidFraction'])})"),
                 ("  of which SCL-masked", f"{scene['invalidBreakdown']['sclMasked']:,}"),
                 ("  of which band NoData / non-physical", f"{scene['invalidBreakdown']['bandNoDataOrNonPhysical']:,}"),
+                *(
+                    [
+                        ("Cloud / shadow coverage (study area)", f"{_fmt(cs['cloudAndShadowCoveragePercent'], 2, ' %')} "
+                         f"(cloud {cs['cloudPixels']:,}, shadow {cs['cloudShadowPixels']:,}, other masked {cs['otherInvalidPixels']:,})"),
+                        ("Clear-sky coverage (study area)", _fmt(cs["validCoveragePercent"], 2, " %")),
+                    ] if (cs := scene.get("cloudStats")) else []
+                ),
                 ("Potential water pixels", "Not available (insufficient valid data)" if s["waterPixels"] is None else f"{s['waterPixels']:,}"),
                 ("Potential water area", _fmt(s["waterAreaKm2"], 3, " km²")),
                 ("Water share of valid area", _pct(s["waterFractionOfValid"])),

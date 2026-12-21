@@ -15,13 +15,17 @@ from pathlib import Path
 import numpy as np
 
 from comparison import change_categories, compare_masks
+from cloud_mask import (
+    CloudMaskConfig, SCL_TREATMENT_NOTES, apply_validity_mask, build_scl_masks, category_raster,
+    cloud_statistics, validate_alignment,
+)
 from config import FORMULA, INVALID, ProcessingConfig
-from image_preprocessing import Scene, align_scene_to_grid, scl_invalid_mask, write_geotiff, Grid
+from image_preprocessing import Scene, align_scene_to_grid, write_geotiff, Grid
 from mndwi import compute_mndwi
 from satellite_validation import SatelliteInputError, validate_threshold
 from threshold_validation import mndwi_histogram, mndwi_value_summary, otsu_threshold, threshold_sweep
 from visualization import (
-    LEGEND, change_map_image, mask_image, mndwi_image, overlay_image, save_png, true_colour,
+    LEGEND, change_map_image, cloud_mask_image, cloud_masked_image, mask_image, mndwi_image, overlay_image, save_png, true_colour,
 )
 from water_mask import classify_water, mask_statistics
 
@@ -41,7 +45,8 @@ LIMITATIONS = [
     "and additional validation; 'water gained' below is a water-extent change, not a verified flood extent.",
     "No ground-truth or reference water mask was used unless explicitly stated; no accuracy figure is claimed.",
     "Shadows (terrain, cloud, buildings), turbid or shallow water, wet soil and built-up surfaces can be confused with water.",
-    "Sentinel-2 SCL cloud/shadow masking is imperfect; thin cloud and haze may remain in 'valid' pixels.",
+    "Sentinel-2 SCL cloud/shadow masking is imperfect; thin cloud and haze may remain in 'valid' pixels. "
+    "No accuracy improvement from masking is claimed without validation data.",
     "B3 (10 m) was averaged to the 20 m grid of B11; features smaller than one 20 m pixel are not resolved.",
     "The same threshold was applied to both dates. Atmospheric and illumination differences between dates are not corrected beyond Level-2A processing.",
 ]
@@ -65,19 +70,29 @@ def _write_json(path: Path, data) -> None:
 
 
 def _process_scene(scene: Scene, cfg: ProcessingConfig):
-    mndwi, ok = compute_mndwi(scene.green, scene.swir, cfg.epsilon)
+    """SCL validity -> mask B3/B11 -> MNDWI on the remaining pixels.
+
+    Returns ``(mndwi, valid, breakdown, scl_masks, cloud_stats)``; the last two are None without SCL.
+    """
+    validate_alignment(scene.green, scene.swir, scene.scl)
     if scene.scl is not None:
-        scl_masked = scl_invalid_mask(scene.scl, cfg.invalid_scl_classes())
+        masks = build_scl_masks(scene.scl, CloudMaskConfig.from_processing(cfg))
+        green, swir = apply_validity_mask(scene.green, scene.swir, masks.valid)
+        scl_masked = ~masks.valid
+        stats = cloud_statistics(masks)
     else:
-        scl_masked = np.zeros(ok.shape, dtype=bool)
+        masks, stats = None, None
+        green, swir = scene.green, scene.swir
+        scl_masked = np.zeros(green.shape, dtype=bool)
+    mndwi, ok = compute_mndwi(green, swir, cfg.epsilon)
     valid = ok & ~scl_masked
     breakdown = {
-        "bandNoDataOrNonPhysical": int(np.count_nonzero(~ok)),
+        "bandNoDataOrNonPhysical": int(np.count_nonzero(~ok & ~scl_masked)),
         "sclMasked": int(np.count_nonzero(scl_masked)),
         "invalidTotal": int(np.count_nonzero(~valid)),
-        "note": "Categories can overlap; invalidTotal is the union.",
+        "note": "sclMasked pixels are counted once there; bandNoDataOrNonPhysical covers the remaining invalid pixels.",
     }
-    return mndwi, valid, breakdown
+    return mndwi, valid, breakdown, masks, stats
 
 
 def prepare(before: Scene, after: Scene, cfg: ProcessingConfig, study_area: str, out_dir: Path):
@@ -98,7 +113,16 @@ def prepare(before: Scene, after: Scene, cfg: ProcessingConfig, study_area: str,
 
     state, scenes = {}, {}
     for key, scene in (("before", before), ("after", after)):
-        mndwi, valid, breakdown = _process_scene(scene, cfg)
+        mndwi, valid, breakdown, scl_masks, cloud_stats = _process_scene(scene, cfg)
+        warnings = list(scene.warnings)
+        if cloud_stats is not None:
+            vcp = cloud_stats["validCoveragePercent"]
+            if vcp is None or vcp / 100.0 < cfg.min_valid_fraction:
+                warnings.append(
+                    f"Only {'0' if vcp is None else f'{vcp:.1f}'}% of the study area is clear after cloud/shadow masking "
+                    f"(minimum {cfg.min_valid_fraction * 100:g}%). Water results are withheld; masked pixels are "
+                    "NoData, not flooded and not dry."
+                )
         background, kind = true_colour(scene.rgb, scene.green)
         state[f"mndwi_{key}"] = mndwi
         state[f"valid_{key}"] = valid
@@ -107,12 +131,17 @@ def prepare(before: Scene, after: Scene, cfg: ProcessingConfig, study_area: str,
         save_png(background, out_dir / f"{key}_original.png")
         save_png(mndwi_image(mndwi, valid), out_dir / f"{key}_mndwi.png")
         write_geotiff(str(out_dir / f"{key}_mndwi.tif"), mndwi, grid, nodata=float("nan"))
+        if scl_masks is not None:
+            save_png(cloud_mask_image(scl_masks), out_dir / f"{key}_cloud_mask.png")
+            save_png(cloud_masked_image(background, valid), out_dir / f"{key}_cloud_masked.png")
+            write_geotiff(str(out_dir / f"{key}_cloud_mask.tif"), category_raster(scl_masks), grid, nodata=255)
 
         scenes[key] = {
             "label": scene.label,
             **scene.meta,
             "displayKind": kind,
-            "warnings": scene.warnings,
+            "warnings": warnings,
+            "cloudStats": cloud_stats,
             "invalidBreakdown": breakdown,
             "mndwiSummary": mndwi_value_summary(mndwi, valid),
             "histogram": mndwi_histogram(mndwi, valid),
@@ -126,6 +155,11 @@ def prepare(before: Scene, after: Scene, cfg: ProcessingConfig, study_area: str,
         "satelliteSource": "Sentinel-2 MSI Level-2A (surface reflectance)",
         "bands": {"green": "B3 (10 m)", "swir": "B11 (SWIR-1, 20 m)", "cloudMask": "SCL (20 m)"},
         "config": cfg.to_dict(),
+        "cloudMask": {
+            **CloudMaskConfig.from_processing(cfg).to_dict(),
+            "classTreatment": {str(k): v for k, v in SCL_TREATMENT_NOTES.items()},
+            "method": "Sentinel-2 L2A Scene Classification Layer (no additional model)",
+        },
         "grid": {
             "crsWkt": grid.crs_wkt, "transform": list(grid.transform),
             "width": grid.width, "height": grid.height,
@@ -176,8 +210,9 @@ def render(state: dict, base: dict, threshold, cfg: ProcessingConfig, out_dir: P
         save_png(mask_image(mask), out_dir / f"{key}_mask.png")
         save_png(overlay_image(state[f"bg_{key}"], mask), out_dir / f"{key}_overlay.png")
         write_geotiff(str(out_dir / f"{key}_water_mask.tif"), mask, grid, nodata=INVALID)
-        for suffix in ("original", "mndwi", "mask", "overlay"):
-            files[f"{key}_{suffix}"] = f"{key}_{suffix}.png"
+        for suffix in ("original", "mndwi", "mask", "overlay", "cloud_mask", "cloud_masked"):
+            if (out_dir / f"{key}_{suffix}.png").is_file():
+                files[f"{key}_{suffix}"] = f"{key}_{suffix}.png"
 
     comparison = compare_masks(masks["before"], masks["after"], pixel_area, cfg.min_valid_fraction)
     save_png(change_map_image(change_categories(masks["before"], masks["after"])), out_dir / "change_map.png")

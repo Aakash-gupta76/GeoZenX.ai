@@ -110,10 +110,10 @@ class PreprocessingTests(unittest.TestCase):
         scl = np.arange(12, dtype=np.uint8).reshape(1, 12)
         cfg = ProcessingConfig()
         masked = scl_invalid_mask(scl, cfg.invalid_scl_classes())[0]
-        self.assertEqual([i for i, m in enumerate(masked) if m], [0, 1, 3, 8, 9, 10])
+        self.assertEqual([i for i, m in enumerate(masked) if m], [0, 1, 3, 7, 8, 9, 10, 11])
         self.assertFalse(masked[6])  # SCL water is not masked
-        snow = scl_invalid_mask(scl, ProcessingConfig(mask_snow_ice=True).invalid_scl_classes())[0]
-        self.assertTrue(snow[11])
+        relaxed = ProcessingConfig(mask_snow_ice=False, mask_unclassified=False)
+        self.assertEqual(relaxed.invalid_scl_classes(), (0, 1, 3, 8, 9, 10))
 
 
 class ValidationTests(unittest.TestCase):

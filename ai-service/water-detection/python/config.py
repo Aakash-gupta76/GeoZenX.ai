@@ -15,8 +15,10 @@ INVALID = 255
 # Sentinel-2 L2A Scene Classification Layer (SCL) classes.
 SCL_NO_DATA = 0
 SCL_SATURATED = 1
+SCL_DARK_AREA = 2
 SCL_CLOUD_SHADOW = 3
 SCL_WATER = 6  # not used to build the mask; only usable as an independent cross-check
+SCL_UNCLASSIFIED = 7
 SCL_CLOUD_MEDIUM = 8
 SCL_CLOUD_HIGH = 9
 SCL_THIN_CIRRUS = 10
@@ -53,7 +55,11 @@ class ProcessingConfig:
     # Below this valid-pixel fraction a scene (or the joint overlap) is reported as insufficient.
     min_valid_fraction: float = 0.5
     scl_invalid_classes: tuple = DEFAULT_SCL_INVALID
-    mask_snow_ice: bool = False
+    # Snow/ice (SCL 11) and unclassified (SCL 7) are masked by default (conservative: both can be
+    # mistaken for water/non-water). Dark-area pixels (SCL 2) are kept unless asked otherwise.
+    mask_snow_ice: bool = True
+    mask_unclassified: bool = True
+    mask_dark_area: bool = False
     # If False, a missing SCL layer is an error (no cloud masking is not silently accepted).
     allow_missing_scl: bool = False
     # Denominator guard for the MNDWI division.
@@ -63,6 +69,10 @@ class ProcessingConfig:
         classes = set(self.scl_invalid_classes)
         if self.mask_snow_ice:
             classes.add(SCL_SNOW_ICE)
+        if self.mask_unclassified:
+            classes.add(SCL_UNCLASSIFIED)
+        if self.mask_dark_area:
+            classes.add(SCL_DARK_AREA)
         return tuple(sorted(classes))
 
     def to_dict(self) -> dict:
