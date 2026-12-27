@@ -79,6 +79,28 @@ export const analyzeProducts = async ({
   return (await readJson(response)).data;
 };
 
+// Automatic acquisition (Google Earth Engine). Credentials stay in the Python service; the browser only
+// sends the study area, dates and chosen scene ids.
+const postJson = async (path, payload) => {
+  let response;
+  try {
+    response = await fetch(`${WATER_API_URL}${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+    });
+  } catch {
+    throw unreachable();
+  }
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = Array.isArray(body?.detail) ? 'The request was not valid. Check the area and dates.' : body?.detail;
+    throw new Error(detail || `Request failed with status ${response.status}`);
+  }
+  return body.data;
+};
+
+export const searchGee = (payload) => postJson('/gee/search', payload);
+export const analyzeGee = (payload) => postJson('/gee/analyze', payload);
+
 export const changeThreshold = async (runId, threshold) => {
   const form = new FormData();
   form.append('threshold', String(threshold));

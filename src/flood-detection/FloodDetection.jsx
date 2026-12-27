@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Droplets, Download, RefreshCw, Play, Upload } from 'lucide-react';
+import AutoAcquisition from './AutoAcquisition';
 import { SCENE_FILES, analyzeProducts, analyzeWater, changeThreshold, fileUrl, reportUrl } from './floodApi';
 
 const emptyScene = () => ({ files: {}, date: '', productId: '', boaOffset: '' });
@@ -110,6 +111,7 @@ export default function FloodDetection() {
   const [valueType, setValueType] = useState('harmonized');
   const [bandNumbers, setBandNumbers] = useState({});
   const [allowMissingScl, setAllowMissingScl] = useState(false);
+  const [source, setSource] = useState('auto'); // auto (Google Earth Engine) | manual (upload)
 
   const ready = (scene) => ['Green', 'Swir', 'Scl'].every((k) => scene.files[k]);
   const thresholdValue = Number(threshold);
@@ -156,6 +158,19 @@ export default function FloodDetection() {
           </p>
         </div>
 
+        <div className="mb-5 flex overflow-hidden rounded-lg border border-white/10 text-xs">
+          {[['auto', 'Option A: Automatic acquisition (Sentinel-2 via Google Earth Engine)'], ['manual', 'Option B: Manual upload']].map(([id, text]) => (
+            <button key={id} disabled={busy} onClick={() => setSource(id)}
+              className={`flex-1 px-3 py-2 ${source === id ? 'bg-white/10 text-white' : 'text-slate-400'}`}>{text}</button>
+          ))}
+        </div>
+
+        {source === 'auto' && (
+          <AutoAcquisition studyArea={studyArea} threshold={thresholdValue} thresholdValid={thresholdValid}
+            minValid={minValid} busy={busy} run={run} onError={setError} />
+        )}
+
+        {source === 'manual' && (<>
         {/* Quick upload: one file per date */}
         <div className="mb-6 rounded-xl border border-[#8be0c1]/25 bg-[#8be0c1]/[0.03] p-4">
           <h3 className="font-mono text-sm font-semibold text-[#8be0c1]">Quick upload: one file per date</h3>
@@ -215,6 +230,8 @@ export default function FloodDetection() {
           </div>
         </div>
 
+        </>)}
+
         <h3 className="mb-2 font-mono text-xs font-semibold text-slate-400">ANALYSIS SETTINGS (used by both methods)</h3>
         <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <label className="text-[11px] text-slate-400">Study area
@@ -231,6 +248,7 @@ export default function FloodDetection() {
           </label>
         </div>
 
+        {source === 'manual' && (<>
         <h3 className="mb-1 font-mono text-sm font-semibold text-slate-300">Or upload each band manually</h3>
         <p className="mb-3 text-[11px] text-slate-500">Use this if you already have separate band files (B03, B11, SCL) for each date.</p>
         <div className="mb-5 grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -238,15 +256,17 @@ export default function FloodDetection() {
           <ScenePicker title="After event – Sentinel-2 L2A" scene={after} onChange={setAfter} disabled={busy} />
         </div>
 
+        </>)}
+
         <div className="flex flex-col items-center gap-2">
-          <button
+          {source === 'manual' && <button
             onClick={analyze}
             disabled={busy || !thresholdValid || !ready(before) || !ready(after)}
             className="main-action flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-8 py-3 text-sm font-bold text-space-950 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {busy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4 fill-current" />}
             <span>{busy ? 'PROCESSING…' : 'CALCULATE MNDWI WATER MASKS'}</span>
-          </button>
+          </button>}
           {error && <p role="alert" className="max-w-2xl text-center text-xs text-red-300">{error}</p>}
         </div>
 
@@ -266,6 +286,11 @@ export default function FloodDetection() {
                   <div key={k} className="rounded-xl border border-white/10 p-3 text-[11px] text-slate-300">
                     <h4 className="mb-1 font-mono font-semibold capitalize text-[#8be0c1]">{k} – detected input</h4>
                     <p>Date: {sc.acquisitionDate || 'not provided'} · Product: {sc.productId || 'not provided'}</p>
+                    {sc.acquisition && (
+                      <p className="text-slate-400">
+                        Source: Google Earth Engine (COPERNICUS/S2_SR_HARMONIZED) · tile {sc.acquisition.mgrsTile} · baseline {sc.acquisition.processingBaseline} · image covers {pctNum(sc.acquisition.aoiCoveragePct)} of the study area
+                      </p>
+                    )}
                     <p>Reflectance offset: {sc.boaOffset} <span className="text-slate-500">({sc.boaOffsetNote})</span></p>
                     {sc.sourceFiles && (
                       <p className="text-slate-500">

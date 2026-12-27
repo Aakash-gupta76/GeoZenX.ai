@@ -20,8 +20,12 @@ from pathlib import Path
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 
 from config import MAX_ARCHIVE_BYTES, MAX_UPLOAD_BYTES, ProcessingConfig
+import gee_acquisition
+from gee_client import GeeUnavailableError
+import gee_client
 from image_preprocessing import SceneSpec, load_scene
 from pipeline import rethreshold, run_analysis
 from product_inputs import load_safe_scene, load_stack_scene
@@ -106,6 +110,9 @@ async def _execute(prepare):
     except SatelliteInputError as error:
         shutil.rmtree(run_dir, ignore_errors=True)
         raise HTTPException(status_code=422, detail=str(error)) from error
+    except GeeUnavailableError as error:
+        shutil.rmtree(run_dir, ignore_errors=True)
+        raise HTTPException(status_code=503, detail=str(error)) from error
     except Exception as error:
         shutil.rmtree(run_dir, ignore_errors=True)
         logger.exception("Water-detection processing failed.")
@@ -116,7 +123,7 @@ async def _execute(prepare):
 
 @app.get("/health")
 async def health():
-    return {"status": "ready", "module": "sentinel2-mndwi-water-detection"}
+    return {"status": "ready", "module": "sentinel2-mndwi-water-detection", "gee": {"configured": gee_client.is_configured()}}
 
 
 @app.post("/analyze")
@@ -211,6 +218,95 @@ async def analyze_product(
         return loaders, cfg, studyArea.strip()
 
     return await _execute(prepare)
+
+
+class GeeRequest(BaseModel):
+    """Automatic acquisition: AOI + before/after dates (single date, or start/end of a range)."""
+
+    aoi: dict
+    beforeDate: str
+    beforeDateEnd: str | None = None
+    afterDate: str
+    afterDateEnd: str | None = None
+    windowDays: int = gee_acquisition.DEFAULT_WINDOW_DAYS
+    minValidFraction: float = Field(0.5, ge=0.0, le=1.0)
+    maskSnowIce: bool = True
+    maskUnclassified: bool = True
+
+
+class GeeAnalyzeRequest(GeeRequest):
+    beforeImageId: str
+    afterImageId: str
+    studyArea: str = ""
+    threshold: float = 0.0
+    allowLowQuality: bool = False
+
+
+def _gee_config(body: GeeRequest, threshold: float = 0.0) -> ProcessingConfig:
+    return ProcessingConfig(
+        threshold=validate_threshold(threshold),
+        min_valid_fraction=body.minValidFraction,
+        mask_snow_ice=body.maskSnowIce,
+        mask_unclassified=body.maskUnclassified,
+    )
+
+
+@app.post("/gee/search")
+async def gee_search(body: GeeRequest):
+    """Find and score Sentinel-2 L2A candidates for both dates over the AOI. Nothing is downloaded."""
+    try:
+        cfg = _gee_config(body)
+        aoi = gee_acquisition.parse_aoi(body.aoi)
+        data = {}
+        for key, start, end in (("before", body.beforeDate, body.beforeDateEnd), ("after", body.afterDate, body.afterDateEnd)):
+            data[key] = await asyncio.to_thread(
+                gee_acquisition.search_images, aoi, start, end, key.capitalize(), body.windowDays, cfg
+            )
+        data["aoi"] = {"bounds": list(aoi.bounds), "widthKm": round(aoi.width_km, 2), "heightKm": round(aoi.height_km, 2)}
+        return {"success": True, "data": data}
+    except SatelliteInputError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except GeeUnavailableError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except Exception as error:
+        logger.exception("Earth Engine search failed.")
+        raise HTTPException(status_code=500, detail="Earth Engine search failed. See the service log.") from error
+
+
+@app.post("/gee/analyze")
+async def gee_analyze(body: GeeAnalyzeRequest):
+    """Download the chosen B3/B11/SCL from Earth Engine, then run the existing MNDWI pipeline unchanged."""
+    acquisition = {}
+
+    async def prepare(input_dir):
+        cfg = _gee_config(body, body.threshold)
+        aoi = gee_acquisition.parse_aoi(body.aoi)
+        loaders = []
+        for key, image_id, start, end in (
+            ("before", body.beforeImageId, body.beforeDate, body.beforeDateEnd),
+            ("after", body.afterImageId, body.afterDate, body.afterDateEnd),
+        ):
+            first, last, window = gee_acquisition.parse_request_dates(start, end, key.capitalize(), body.windowDays)
+            candidate = await asyncio.to_thread(gee_acquisition.describe_image, aoi, image_id, (first, last), cfg)
+            if candidate["daysFromRequest"] > window:
+                raise SatelliteInputError(
+                    f"The chosen {key} image ({candidate['acquisitionDate']}) is outside the requested date window."
+                )
+            if candidate["tooCloudy"] and not body.allowLowQuality:
+                raise SatelliteInputError(
+                    f"The chosen {key} image ({candidate['acquisitionDate']}) has only {candidate['usablePct']:.1f}% "
+                    f"clear pixels over the study area (minimum {cfg.min_valid_fraction * 100:g}%). Choose another "
+                    "acquisition, or explicitly allow low-quality imagery."
+                )
+            paths = await asyncio.to_thread(gee_acquisition.download_scene_bands, aoi, image_id, input_dir, key[0])
+            acquisition[key] = candidate
+            loaders.append(functools.partial(gee_acquisition.load_gee_scene, key, paths, candidate, cfg))
+        return loaders, cfg, body.studyArea.strip()
+
+    response = await _execute(prepare)
+    response["data"]["acquisition"] = acquisition
+    response["data"]["source"] = "google_earth_engine"
+    return response
 
 
 @app.post("/runs/{run_id}/threshold")

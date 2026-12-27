@@ -12,3 +12,8 @@ matplotlib>=3.9,<4    # PDF report only
 
 # Test-only (the suite uses unittest and needs nothing extra).
 # Optional: GeoPandas is NOT required in Phase 1 (no vector outputs).
+
+# Automatic Sentinel-2 acquisition from Google Earth Engine (one-time login: see README).
+earthengine-api>=1.5
+python-dotenv>=1.0
+requests>=2.31

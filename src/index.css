@@ -953,3 +953,20 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Study-area map (flood detection): dark theme for Leaflet / Geoman controls. Scoped to .aoi-map. */
+.aoi-map .leaflet-bar a,
+.aoi-map .leaflet-bar a:hover,
+.aoi-map .leaflet-pm-toolbar .button-container a.leaflet-buttons-control-button {
+  background-color: #0f1923;
+  color: #e2e8f0;
+  border-bottom-color: rgba(255, 255, 255, 0.12);
+}
+.aoi-map .leaflet-bar a:hover,
+.aoi-map .leaflet-pm-toolbar .button-container a.leaflet-buttons-control-button:hover,
+.aoi-map .leaflet-pm-toolbar .button-container.active a.leaflet-buttons-control-button {
+  background-color: #1b2a38;
+}
+.aoi-map .leaflet-pm-toolbar .control-icon { filter: invert(1) brightness(1.2); }
+.aoi-map .leaflet-bar { border: 1px solid rgba(255, 255, 255, 0.14); }
+.aoi-map .leaflet-container { font-family: inherit; }
