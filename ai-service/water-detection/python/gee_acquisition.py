@@ -187,7 +187,9 @@ def _ee_geometry(ee, aoi: Aoi):
 
 def _counts_feature(ee, geometry, invalid_classes):
     def per_image(image):
-        scl = image.select("SCL").unmask(0)
+        # sameFootprint=False: ground outside the tile must count as "no data" (0). The default only fills
+        # holes inside the footprint, so a tile covering half the AOI would report 100 % coverage.
+        scl = image.select("SCL").unmask(0, False)
         invalid = ee.Image(0)
         for code in invalid_classes:
             invalid = invalid.Or(scl.eq(code))

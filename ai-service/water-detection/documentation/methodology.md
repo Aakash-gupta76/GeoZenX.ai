@@ -48,6 +48,42 @@ The existing change-detection uploads are RGB, so they cannot be reused as MNDWI
 7. **Comparison** over the **jointly valid** pixels only: persistent water, water gained, water lost.
    If the jointly valid fraction is below `min_valid_fraction` (default 0.5) no numbers are reported.
 
+## Flood inundation: comparison with historical water
+Runs after steps 1-7, for automatic acquisition only. Code: `flood_classification.py`; settings: `flood_config.py`.
+
+**Data** (Earth Engine, Landsat, 30 m, 1984-2021):
+* `JRC/GSW1_4/GlobalSurfaceWater`: occurrence, seasonality, recurrence. Seasonality describes **2021 only** (its
+  12-month pixel count equals the 2021 yearly permanent class at both test sites).
+* `JRC/GSW1_4/YearlyHistory`: share of recent valid years classed permanent (3) or seasonal (2).
+* `JRC/GSW1_4/Metadata`: number of valid observations. Never-water pixels are masked in the main dataset, so a mask
+  does not mean missing data; a low observation count does.
+
+**Grid.** JRC is sampled with nearest neighbour directly onto the before-scene 20 m grid, and a response on any other
+grid is rejected. This adds no spatial detail: class edges can be off by about one pixel.
+
+**Historical classes** (defaults; all configurable, none calibrated):
+* Permanent: occurrence >= 75 % and >= 10 months of water in 2021, **or** permanent in >= 80 % of valid years 2012-2021.
+* Seasonal/recurrent: not permanent, and recurrence >= 50 % with occurrence >= 5 %, **or** water in >= 50 % of valid years.
+* Yearly rules need at least 5 valid years. Fewer than 20 observations counts as missing history.
+
+**One class per pixel, first match wins:**
+1. Uncertain: invalid on either date.
+2. Permanent water.
+3. Uncertain: water gained, but history is missing or MNDWI is within 0.05 of the threshold on either date.
+4. New inundation on seasonal ground.
+5. New inundation outside seasonal zones.
+6. Seasonal zone, not newly inundated.
+7. Other water present on both dates.
+8. No water detected after the event.
+
+Inclusive extent = 4 + 5. Strict extent = 5. Both are always reported.
+
+**Areas** are pixel count x pixel area (UTM) inside the exact study area, including drawn polygons. The exclusive
+classes add up to the study area. Flood areas are withheld below `min_valid_fraction`.
+
+**Sensitivity.** The seasonal threshold can change the strict extent a lot, so every result lists the strict extent at
+30, 50 and 70 %.
+
 ## MNDWI interpretation
 Range -1..+1. Near +1: stronger likelihood of water. Near -1: stronger likelihood of non-water.
 Around 0: ambiguous (mixed pixels, wet soil, shallow/turbid water, shadow). Positive does not mean

@@ -10,7 +10,9 @@ See `documentation/methodology.md` for the scientific method.
 ```
 water-detection/
   python/       config, mndwi, water_mask, satellite_validation, image_preprocessing,
-                comparison, threshold_validation, visualization, pipeline, api
+                comparison, threshold_validation, visualization, pipeline, api,
+                gee_client, gee_acquisition,
+                flood_config, jrc_history, flood_classification, flood_stage   (historical water / flood)
   reports/      flood_report.py   (PDF, matplotlib)
   tests/        test_core.py      (unittest, synthetic data)
   documentation/methodology.md
@@ -72,6 +74,22 @@ user profile only; they are never sent to the browser or Express.
   25 x 25 km (`MAX_AOI_SIDE_KM`); larger areas would need an Earth Engine export task with Cloud Storage (not built).
 - Harmonized DNs have no +1000 offset, so scenes are loaded with `boa_offset=0` regardless of date.
 - Live tests: `$env:GEE_LIVE_TESTS = "1"; .\.venv-water\Scripts\python.exe -m unittest tests.test_gee_acquisition -v`
+
+## Flood inundation with JRC historical water
+
+After an automatic (Earth Engine) run, `/gee/analyze` compares the before/after water masks with JRC Global Surface
+Water v1.4 and adds `floodInundation` to the result: inclusive and strict flood extents, permanent and seasonal water,
+uncertain pixels, statistics and a sensitivity table. The water masks themselves are not changed. Manual uploads skip
+this stage. If JRC data cannot be fetched, the water result is still returned and `floodInundation.status` is
+`unavailable` with the reason.
+
+- Settings and defaults: `python/flood_config.py`. Send any of them as `flood: {...}` in `/gee/analyze`.
+- `POST /runs/{id}/flood` with a JSON object of settings reclassifies a finished run, or retries after a JRC failure.
+  Only changing `recent_years` contacts Earth Engine again.
+- Outputs per run: `flood_map.png`, `flood_overlay.png`, `flood_permanent.png`, `flood_seasonal.png`,
+  `flood_inclusive.png`, `flood_strict.png`, `flood_uncertain.png` and `flood_classification.tif`
+  (codes are in `floodInundation.classCodes`; 255 is "uncertain", 254 is outside the study area).
+- Live tests: `$env:GEE_LIVE_TESTS = "1"; .\.venv-water\Scripts\python.exe -m unittest tests.test_jrc_history -v`
 
 ### Study-area map (frontend)
 

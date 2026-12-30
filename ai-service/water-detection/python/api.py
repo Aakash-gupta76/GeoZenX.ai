@@ -23,6 +23,8 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from config import MAX_ARCHIVE_BYTES, MAX_UPLOAD_BYTES, ProcessingConfig
+from flood_config import FloodConfig
+from flood_stage import attach_flood_stage, run_flood_stage, save_aoi
 import gee_acquisition
 from gee_client import GeeUnavailableError
 import gee_client
@@ -240,6 +242,7 @@ class GeeAnalyzeRequest(GeeRequest):
     studyArea: str = ""
     threshold: float = 0.0
     allowLowQuality: bool = False
+    flood: dict | None = None  # FloodConfig fields; omitted fields use the defaults
 
 
 def _gee_config(body: GeeRequest, threshold: float = 0.0) -> ProcessingConfig:
@@ -275,12 +278,16 @@ async def gee_search(body: GeeRequest):
 
 @app.post("/gee/analyze")
 async def gee_analyze(body: GeeAnalyzeRequest):
-    """Download the chosen B3/B11/SCL from Earth Engine, then run the existing MNDWI pipeline unchanged."""
+    """Download the chosen B3/B11/SCL from Earth Engine, run the existing MNDWI pipeline unchanged, then
+    add the JRC-based flood classification. A JRC failure never discards the water result."""
     acquisition = {}
+    geometry = {}
 
     async def prepare(input_dir):
         cfg = _gee_config(body, body.threshold)
+        FloodConfig.from_dict(body.flood)  # reject bad settings before downloading anything
         aoi = gee_acquisition.parse_aoi(body.aoi)
+        geometry.update(aoi.geometry)
         loaders = []
         for key, image_id, start, end in (
             ("before", body.beforeImageId, body.beforeDate, body.beforeDateEnd),
@@ -304,6 +311,13 @@ async def gee_analyze(body: GeeAnalyzeRequest):
         return loaders, cfg, body.studyArea.strip()
 
     response = await _execute(prepare)
+    run_id = response["data"]["runId"]
+    run_dir = OUTPUT_ROOT / run_id
+    save_aoi(run_dir, geometry)
+    response["data"] = await asyncio.to_thread(
+        attach_flood_stage, run_dir, response["data"], FloodConfig.from_dict(body.flood)
+    )
+    response["data"]["runId"] = run_id
     response["data"]["acquisition"] = acquisition
     response["data"]["source"] = "google_earth_engine"
     return response
@@ -314,9 +328,27 @@ async def change_threshold(run_id: str, threshold: float = Form(...)):
     run_dir = _run_dir(run_id)
     try:
         result = await asyncio.to_thread(rethreshold, run_dir, threshold)
+        result = await asyncio.to_thread(attach_flood_stage, run_dir, result)  # no-op for manual uploads
     except SatelliteInputError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     (run_dir / "flood_report.pdf").unlink(missing_ok=True)  # stale after a threshold change
+    result["runId"] = run_id
+    return {"success": True, "data": result}
+
+
+@app.post("/runs/{run_id}/flood")
+async def change_flood_settings(run_id: str, settings: dict):
+    """Reclassify an automatic run with other flood settings (or retry after a JRC failure)."""
+    run_dir = _run_dir(run_id)
+    try:
+        result = await asyncio.to_thread(run_flood_stage, run_dir, FloodConfig.from_dict(settings))
+    except SatelliteInputError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except GeeUnavailableError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except Exception as error:
+        logger.exception("Flood classification failed.")
+        raise HTTPException(status_code=500, detail="Flood classification failed. See the service log.") from error
     result["runId"] = run_id
     return {"success": True, "data": result}
 

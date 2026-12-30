@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Droplets, Download, RefreshCw, Play, Upload } from 'lucide-react';
 import AutoAcquisition from './AutoAcquisition';
+import FloodInundation from './FloodInundation';
 import { SCENE_FILES, analyzeProducts, analyzeWater, changeThreshold, fileUrl, reportUrl } from './floodApi';
 
 const emptyScene = () => ({ files: {}, date: '', productId: '', boaOffset: '' });
@@ -388,6 +389,10 @@ export default function FloodDetection() {
               )}
               <p className="mt-2 text-slate-500">{result.classificationRule}</p>
             </div>
+
+            {result.floodInundation && (
+              <FloodInundation key={result.runId} result={result} busy={busy} run={run} />
+            )}
           </div>
         )}
       </div>

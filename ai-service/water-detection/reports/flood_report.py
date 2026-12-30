@@ -9,6 +9,16 @@ from pathlib import Path
 
 PAGE = (8.27, 11.69)  # A4 portrait, inches
 INK, MUTED, ACCENT = "#1f2937", "#64748b", "#0b3d91"
+FLOOD_KEYS = ["floodNew", "floodNewOnSeasonal", "floodPermanent", "floodSeasonal", "floodOtherWater", "floodUncertain"]
+BREAKDOWN_LABELS = [
+    ("newInundation", "New inundation outside seasonal zones"),
+    ("newInundationOnSeasonal", "New inundation on seasonal ground"),
+    ("permanentWater", "Permanent water"),
+    ("seasonalZone", "Seasonal zone, not newly inundated"),
+    ("otherPreEventWater", "Other water present on both dates"),
+    ("dry", "No water detected after the event"),
+    ("uncertain", "Uncertain / no data"),
+]
 
 
 def _fmt(value, digits=2, suffix=""):
@@ -21,11 +31,11 @@ def _pct(value):
     return "Not available" if value is None else f"{value * 100:.2f}%"
 
 
-def _page(plt, title):
+def _page(plt, title, subject="Phase 1: Sentinel-2 MNDWI water detection"):
     fig = plt.figure(figsize=PAGE)
     fig.text(0.07, 0.955, title, fontsize=15, fontweight="bold", color=ACCENT)
     fig.add_artist(plt.Line2D([0.07, 0.93], [0.945, 0.945], color=ACCENT, lw=1.2))
-    fig.text(0.07, 0.02, "GeoZenX.ai • Flood Detection (Phase 1: Sentinel-2 MNDWI water detection)",
+    fig.text(0.07, 0.02, f"GeoZenX.ai • Flood Detection ({subject})",
              fontsize=7, color=MUTED)
     return fig
 
@@ -80,15 +90,143 @@ def _image(plt, fig, path, rect, caption):
     return ax
 
 
-def _legend_strip(plt, fig, legend, keys, y):
+def _legend_handles(legend, keys):
     from matplotlib.patches import Patch
 
-    handles = [
+    return [
         Patch(facecolor=tuple(c / 255 for c in legend[k]["rgb"]), edgecolor="#94a3b8", label=legend[k]["label"])
         for k in keys
     ]
+
+
+def _legend_strip(plt, fig, legend, keys, y):
+    handles = _legend_handles(legend, keys)
     fig.legend(handles=handles, loc="center", bbox_to_anchor=(0.5, y), ncol=len(handles) if len(handles) < 3 else 2,
                fontsize=7, frameon=False)
+
+
+def _flood_pages(plt, pdf, result, files, legend):
+    """Historical-water and flood-inundation pages. Runs without JRC data (manual uploads) have none."""
+    flood = result.get("floodInundation")
+    if not flood:
+        return
+    subject = "MNDWI change compared with JRC Global Surface Water"
+
+    def page(title):
+        return _page(plt, title, subject)
+
+    def finish(fig):
+        pdf.savefig(fig)
+        plt.close(fig)
+
+    if flood["status"] == "unavailable":
+        fig = page("Flood inundation (not available)")
+        _Cursor(fig).para("The comparison with historical water could not be made, so no flood extent is reported. "
+                          f"The water detection on the previous pages is unaffected. Reason: {flood['reason']}")
+        finish(fig)
+        return
+
+    stats, cfg, jrc = flood["statistics"], flood["config"], flood["jrc"]
+    layers = stats["layers"]
+    ok = flood["status"] == "ok"
+
+    # ---- Combined map
+    fig = page("Potential flood inundation")
+    c = _Cursor(fig)
+    if ok:
+        c.para(f"Newly inundated area, inclusive: {_fmt(layers['newInundationInclusiveKm2'], 2, ' km²')} "
+               f"({_fmt(layers['inclusivePercentOfAoi'], 1, '%')} of the study area). Strict, without historically seasonal "
+               f"ground: {_fmt(layers['strictFloodKm2'], 2, ' km²')} ({_fmt(layers['strictPercentOfAoi'], 1, '%')}).", size=9.5, width=88)
+    else:
+        c.para(f"Only {_pct(stats['jointValidFraction'])} of the study area is valid on both dates (required "
+               f"{_pct(stats['minValidFraction'])}), so flood areas are withheld. The map shows the usable pixels only.", size=9.5, width=88)
+    c.para("These are potential flood indicators, not confirmed flooding.", color=MUTED)
+    _image(plt, fig, files["flood_overlay"], [0.07, 0.20, 0.86, 0.62], "Classes over the after-event image")
+    _legend_strip(plt, fig, legend, FLOOD_KEYS, 0.12)
+    finish(fig)
+
+    # ---- Separate layers
+    fig = page("Water and flood layers")
+    panels = [
+        ("before_mask", "Before event: MNDWI water mask"), ("after_mask", "After event: MNDWI water mask"),
+        ("flood_permanent", "Historical permanent water (JRC)"), ("flood_seasonal", "Historical seasonal/recurrent water (JRC)"),
+        ("flood_inclusive", "New inundation, inclusive"), ("flood_strict", "New inundation, strict"),
+        ("flood_uncertain", "Uncertain / no data"),
+    ]
+    for i, (name, caption) in enumerate(panels):
+        _image(plt, fig, files[name], [0.07 + 0.46 * (i % 2), 0.725 - 0.215 * (i // 2), 0.40, 0.185], caption)
+    fig.legend(handles=_legend_handles(legend, ["water", "nonWater", "invalid", "floodPermanent", "floodSeasonal", "floodNew",
+                                                "floodNewOnSeasonal", "floodUncertain"]),
+               loc="center", bbox_to_anchor=(0.73, 0.17), fontsize=7, frameon=False)
+    finish(fig)
+
+    # ---- Statistics
+    fig = page("Flood inundation statistics")
+    c = _Cursor(fig)
+
+    def km2(name):
+        return "Withheld (insufficient valid data)" if layers[name] is None else _fmt(layers[name], 3, " km²")
+
+    c.heading("Layer areas inside the study area (layers can overlap)")
+    c.table([
+        ("Study area", _fmt(stats["aoiAreaKm2"], 3, " km²")),
+        ("Valid on both dates", f"{_fmt(stats['jointValidAreaKm2'], 3, ' km²')} ({_pct(stats['jointValidFraction'])})"),
+        ("Water before the event", km2("waterBeforeKm2")),
+        ("Water after the event", km2("waterAfterKm2")),
+        ("Historical permanent water", km2("historicalPermanentKm2")),
+        ("Historical seasonal/recurrent water", km2("historicalSeasonalKm2")),
+        ("New inundation, inclusive", km2("newInundationInclusiveKm2")),
+        ("  of which on seasonal ground", km2("newInundationOnSeasonalKm2")),
+        ("New inundation, strict", km2("strictFloodKm2")),
+        ("Inclusive, share of study / valid area",
+         f"{_fmt(layers['inclusivePercentOfAoi'], 2, '%')} / {_fmt(layers['inclusivePercentOfValid'], 2, '%')}"),
+        ("Strict, share of study / valid area",
+         f"{_fmt(layers['strictPercentOfAoi'], 2, '%')} / {_fmt(layers['strictPercentOfValid'], 2, '%')}"),
+        ("Uncertain or invalid", km2("uncertainKm2")),
+        ("  cloud, shadow or no data", km2("uncertainInvalidObservationKm2")),
+        ("  MNDWI too close to the threshold", km2("uncertainAmbiguousKm2")),
+        ("  too little JRC history", km2("uncertainMissingHistoryKm2")),
+    ])
+    if ok:
+        c.heading("Exclusive classes (each pixel counted once; they add up to the study area)")
+        c.table([(label, f"{_fmt(stats['breakdown'][name]['km2'], 3, ' km²')} ({_fmt(stats['breakdown'][name]['percentOfAoi'], 2, '%')})")
+                 for name, label in BREAKDOWN_LABELS])
+        c.heading("Sensitivity to the seasonal-water threshold (recurrence and share of wet years)")
+        c.table([(f"Threshold {row['seasonalThresholdPercent']:g}%",
+                  f"seasonal {row['historicalSeasonalKm2']:.2f} km², inclusive {row['inclusiveKm2']:.2f} km², "
+                  f"strict {row['strictKm2']:.2f} km²") for row in flood["sensitivity"]])
+    c.para("Area method: " + flood["areaMethod"] + ". For a drawn polygon these figures cover the polygon; the water "
+           "statistics on page 4 cover the whole image rectangle.", color=MUTED)
+    finish(fig)
+
+    # ---- Method, settings, limitations
+    fig = page("Historical water method and limitations")
+    c = _Cursor(fig)
+    c.heading("Historical water data")
+    c.table([
+        ("Datasets", ", ".join(jrc["datasets"])),
+        ("Period", jrc["period"]),
+        ("Resolution", f"{jrc['nativeResolutionM']} m; {jrc['resampling']}"),
+        ("Attribution", jrc["attribution"]),
+    ])
+    c.heading("Rules and thresholds used")
+    window = f"{jrc['recentYears'][0]}-{jrc['recentYears'][1]}"
+    c.table([
+        ("Permanent water", f"occurrence >= {cfg['permanent_min_occurrence_pct']:g}% and at least {cfg['permanent_min_months']} months "
+                            f"of water in 2021; or permanent in >= {cfg['permanent_min_year_share_pct']:g}% of valid years {window}"),
+        ("Seasonal/recurrent water", f"recurrence >= {cfg['seasonal_min_recurrence_pct']:g}% and occurrence >= "
+                                     f"{cfg['seasonal_min_occurrence_pct']:g}%; or water in >= {cfg['seasonal_min_year_share_pct']:g}% "
+                                     f"of valid years {window}"),
+        ("New inundation", "non-water before, water after, valid on both dates and not permanent water"),
+        ("Strict extent", "new inundation that is also not seasonal/recurrent water"),
+        ("Uncertain", f"invalid on either date; or gained water with fewer than {cfg['min_observations']} JRC observations or "
+                      f"MNDWI within {cfg['ambiguity_margin']:g} of the threshold"),
+        ("Minimum valid years", str(cfg["min_valid_years"])),
+    ], col=0.27)
+    c.para("The thresholds are starting points, not values calibrated for this region.", color=MUTED)
+    c.heading("Limitations")
+    c.bullets(flood["limitations"])
+    finish(fig)
 
 
 def build_flood_report(result: dict, run_dir, output_pdf) -> Path:
@@ -251,5 +389,7 @@ def build_flood_report(result: dict, run_dir, output_pdf) -> Path:
         c.bullets(result["limitations"] + (["Processing notes: " + " ".join(extra)] if extra else []), width=104)
         pdf.savefig(fig)
         plt.close(fig)
+
+        _flood_pages(plt, pdf, result, files, legend)
 
     return output_pdf

@@ -82,3 +82,30 @@ Started the existing AI service (8000), Express (5001), the water service (8100)
 * The React UI in a browser (files parse with esbuild; the component is not mounted in the app yet).
 * Regression of existing features: no existing file was modified (`git diff` is empty), but SegFormer/AdaptFormer,
   transition matrix, existing PDF and chatbot were not re-run.
+
+# Test results: JRC historical water and flood inundation (2026-12-30)
+
+Real Sentinel-2 and JRC data through the HTTP service, default settings, areas in km2:
+
+| | Prayagraj | Lower Subarnarekha |
+|---|---|---|
+| Bounding box (W, S, E, N) | 81.80, 25.40, 81.90, 25.48 | 87.15, 21.52, 87.35, 21.69 |
+| Before / after | 2024-03-08 / 2024-09-19 | 2024-05-03 / 2024-09-20 |
+| Study area | 89.09 | 389.49 |
+| Water before / after | 6.83 / 22.65 | 63.14 / 167.36 |
+| Historical permanent / seasonal | 4.03 / 13.95 | 64.83 / 37.19 |
+| New inundation, inclusive | 15.27 (17.1 %) | 89.23 (22.9 %) |
+| New inundation, strict | 4.98 (5.6 %) | 69.44 (17.8 %) |
+| Strict at seasonal threshold 30 / 70 % | 3.76 / 6.95 | 62.04 / 76.40 |
+| Uncertain | 4.05 | 43.20 |
+
+The Subarnarekha box includes sea, which is counted as permanent water.
+
+* Also checked over HTTP: a drawn polygon, reclassification, MNDWI re-thresholding, invalid settings (422), PDF report.
+* Synthetic tests (`test_flood_classification.py`, `test_jrc_history.py`): every rule and its precedence, exclusive
+  classes add up to the study area, misaligned JRC rejected, JRC failure keeps the water result, and water masks are
+  byte-identical before and after the flood stage.
+* Fixed in `gee_acquisition.py`: a tile covering part of the study area was reported as 100 % coverage. The test box
+  87.15, 21.60, 87.35, 21.78 now reports about 57 % for tile 45QWD.
+* Report pages and the results panel were inspected as rendered images. The panel's buttons were not clicked in a browser.
+* Not validated: there is no reference flood map, so no accuracy figure is claimed for either site.

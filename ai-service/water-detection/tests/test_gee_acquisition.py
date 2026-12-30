@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import numpy as np
 
@@ -96,6 +97,14 @@ class QualityAndRankingTests(unittest.TestCase):
         self.assertEqual([r["recommended"] for r in ranked], [True, False, False])
 
 
+class CoverageTests(unittest.TestCase):
+    def test_ground_outside_the_tile_is_counted_as_no_data(self):
+        ee, image = MagicMock(), MagicMock()
+        ga._counts_feature(ee, MagicMock(), (0, 3, 8, 9, 10))(image)
+        image.select.assert_called_with("SCL")
+        image.select.return_value.unmask.assert_called_once_with(0, False)  # sameFootprint=False
+
+
 class SafetyTests(unittest.TestCase):
     def test_image_id_pattern(self):
         good = "COPERNICUS/S2_SR_HARMONIZED/20240919T050649_20240919T051647_T44RNP"
@@ -165,6 +174,13 @@ class LiveTests(unittest.TestCase):
             self.assertEqual(result["overallStatus"], "ok")
             self.assertGreater(result["scenes"]["after"]["stats"]["waterAreaKm2"],
                                result["scenes"]["before"]["stats"]["waterAreaKm2"])  # monsoon > dry season
+
+    def test_tile_covering_part_of_the_aoi_reports_partial_coverage(self):
+        aoi = ga.parse_aoi({"bbox": [87.15, 21.60, 87.35, 21.78]})  # straddles tiles 45QWD and 45QWE
+        found = ga.search_images(aoi, "2024-09-20", None, "after", 2, ProcessingConfig())
+        south = next(c for c in found["candidates"] if c["mgrsTile"] == "45QWD")
+        self.assertAlmostEqual(south["aoiCoveragePct"], 57, delta=3)
+        self.assertLess(south["usablePct"], south["aoiCoveragePct"] + 0.01)
 
     def test_no_images_is_reported_not_substituted(self):
         found = ga.search_images(ga.parse_aoi(BBOX), "2015-01-01", None, "before", 5, ProcessingConfig())

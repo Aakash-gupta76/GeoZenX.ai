@@ -100,6 +100,7 @@ const postJson = async (path, payload) => {
 
 export const searchGee = (payload) => postJson('/gee/search', payload);
 export const analyzeGee = (payload) => postJson('/gee/analyze', payload);
+export const changeFloodSettings = (runId, settings) => postJson(`/runs/${runId}/flood`, settings);
 
 export const changeThreshold = async (runId, threshold) => {
   const form = new FormData();
